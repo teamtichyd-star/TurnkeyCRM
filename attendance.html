@@ -221,7 +221,7 @@ async function loadProjects() {
   try {
     const snap = await db.collection('projects').get();
     allProjects = [{id:'office', name:'Office'}];
-    snap.forEach(d => { const x=d.data(); allProjects.push({id:d.id, name:x.name||'Unnamed', updateDates:(x.updates||[]).map(u => u.date)}); });
+    snap.forEach(d => { const x=d.data(); allProjects.push({id:d.id, name:x.name||'Unnamed', updateDates:(x.updates||[]).map(u => u.date), managers:(Array.isArray(x.managers)?x.managers:[x.manager]).filter(Boolean)}); });
   } catch(e) { console.error(e); allProjects = [{id:'office', name:'Office'}]; }
 }
 
@@ -294,7 +294,13 @@ async function findPendingReport() {
   if (!prev) return null;
   const proj = allProjects.find(p => p.id===prev.projectId);
   if (!proj) return null;
-  return (proj.updateDates||[]).includes(prev.date) ? null : { date: prev.date, project: proj.name };
+  const me = (currentUserName || '').trim().toLowerCase();
+  const iManage = p => (p.managers || []).some(m => String(m).trim().toLowerCase() === me);
+  // A supervisor only sees projects assigned to them, so they can't file a report on one they aren't assigned to
+  if (currentRole === 'supervisor' && !iManage(proj)) return null;
+  // Satisfied if a Daily Update for that date exists on the marked project OR on any project this person manages
+  const filed = [proj].concat(allProjects.filter(iManage)).some(p => (p.updateDates || []).includes(prev.date));
+  return filed ? null : { date: prev.date, project: proj.name };
 }
 
 // Attendance is locked until the employee's Staff Profile is submitted (superadmin exempt).

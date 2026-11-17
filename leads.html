@@ -1229,7 +1229,16 @@
 
         // Auto-convert Won lead to Project
         if (leadData.status === 'Won') {
-          const existing = await db.collection('projects').where('leadId', '==', editingId).limit(1).get();
+          let existing = await db.collection('projects').where('leadId', '==', editingId).limit(1).get();
+          // A project for this client may already exist (made by hand) -- link it instead of creating a second one
+          if (existing.empty && leadData.phone) {
+            const byPhone = await db.collection('projects').where('phone', '==', leadData.phone).limit(1).get();
+            if (!byPhone.empty) {
+              await byPhone.docs[0].ref.update({ leadId: editingId });
+              existing = byPhone;
+              showToast('🔗 Linked to existing project: ' + (byPhone.docs[0].data().name || ''), 'success');
+            }
+          }
           if (existing.empty) {
             const projectData = {
               leadId:       editingId,
@@ -1244,7 +1253,8 @@
               notes:        leadData.notes || '',
               status:       'Planning',
               progress:     0,
-              manager:      'admin',
+              manager:      leadData.assignedTo || 'admin',
+              managers:     [leadData.assignedTo || 'admin'],
               startDate:    new Date().toISOString().split('T')[0],
               deadline:     '',
               createdAt:    new Date().toISOString(),
@@ -1277,6 +1287,10 @@
             } catch(e) { console.error('Drive folder error:', e); }
 
             showToast('🎉 Lead converted to Project + Drive folder created!', 'success');
+            if (leadData.assignedTo) {
+              TIC_NOTIF.send(db, leadData.assignedTo, '🎉 Lead won — project created: ' + projectData.name + '. Find it in Projects.', 'project', 'projects.html')
+                .catch(function(e){ console.warn('project notify failed', e); });
+            }
           }
         }
       } else {

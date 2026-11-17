@@ -1,0 +1,7 @@
+name = "orange-sea-e881"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# 03:30 UTC = 09:00 IST, Monday-Saturday
+[triggers]
+crons = ["30 3 * * 1-6"]
