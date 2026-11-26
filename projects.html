@@ -3121,16 +3121,21 @@ function renderProjects() {
       const paid = (jw.payments || []).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
       const bal = parseFloat(jw.contractValue || 0) - paid;
       const overBudget = bal < 0;
-      const paymentRows = (jw.payments||[]).map(function(p,pi) {
+      const paymentRows = (jw.payments||[]).map(function(p,pi){ return { p: p, pi: pi }; })
+        .sort(function(x,y){ return (x.p.date||'').localeCompare(y.p.date||''); })
+        .map(function(item) {
+        const p = item.p, pi = item.pi;
         const modeCls = 'mode-' + (p.mode||'cash').toLowerCase();
         return '<div class="payment-log-item">' +
-          '<div><span class="payment-mode-badge ' + modeCls + '">' + (p.mode||'Cash') + '</span>' +
-          '<span style="margin-left:8px;color:var(--text);">₹' + parseFloat(p.amount||0).toLocaleString('en-IN') + '</span>' +
-          (p.note ? '<span style="color:var(--subtext);font-size:12px;margin-left:6px;">— ' + p.note + '</span>' : '') + '</div>' +
-          '<div style="display:flex;align-items:center;gap:8px;">' +
-          '<span style="font-size:11px;color:var(--subtext);">' + (p.date||'') + '</span>' +
-          '<button class="icon-btn delete" onclick="deletePayment(' + idx + ',' + pi + ')" style="width:24px;height:24px;font-size:11px;"><i class="fas fa-trash"></i></button>' +
-          '</div></div>';
+          '<div style="flex:1;min-width:0;"><span style="font-size:11px;color:var(--subtext);margin-right:8px;">' + formatPayDate(p.date) + '</span>' +
+          '<span class="payment-mode-badge ' + modeCls + '">' + (p.mode||'Cash') + '</span>' +
+          '<span style="margin-left:8px;color:var(--success);font-weight:700;">₹' + parseFloat(p.amount||0).toLocaleString('en-IN') + '</span>' +
+          (p.note ? '<div style="color:var(--subtext);font-size:12px;margin-top:3px;">' + p.note + '</div>' : '') + '</div>' +
+          (isAdmin ? '<div style="display:flex;align-items:center;gap:6px;">' +
+          '<button class="icon-btn edit" onclick="editPayment(' + idx + ',' + pi + ')" title="Edit payment" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-edit"></i></button>' +
+          '<button class="icon-btn delete" onclick="deletePayment(' + idx + ',' + pi + ')" title="Delete payment" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-trash"></i></button>' +
+          '</div>' : '') +
+          '</div>';
       }).join('');
       const contractVal = parseFloat(jw.contractValue||0);
       const pct = contractVal > 0 ? Math.round((paid/contractVal)*100) : 0;
@@ -3158,7 +3163,7 @@ function renderProjects() {
         '</div><div style="display:flex;gap:6px;flex-wrap:wrap;">' +
         vendorActions +
         requestBtn +
-        (!isSettled ? '<button class="icon-btn" style="background:rgba(76,175,80,0.15);color:var(--success);" onclick="openAddPayment(' + idx + ')" title="Log Payout"><i class="fas fa-plus"></i></button>' : '') +
+        ((!isSettled || isAdmin) ? '<button class="icon-btn" style="background:rgba(76,175,80,0.15);color:var(--success);" onclick="openAddPayment(' + idx + ')" title="' + (isSettled ? 'Add a missing payment' : 'Log Payout') + '"><i class="fas fa-plus"></i></button>' : '') +
         (isAdmin ? '<button class="icon-btn edit" onclick="editJobWork(' + idx + ')" title="Edit"><i class="fas fa-edit"></i></button>' : '') +
         (isAdmin ? '<button class="icon-btn delete" onclick="deleteJobWork(' + idx + ')" title="Delete"><i class="fas fa-trash"></i></button>' : '') +
         '</div></div>' +
@@ -3168,6 +3173,11 @@ function renderProjects() {
         '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Balance</div><div class="jobwork-amount-val" style="color:' + balColor + ';">₹' + Math.abs(bal).toLocaleString('en-IN') + '</div></div>' +
         '</div>' +
         '<div style="margin-top:8px;height:6px;background:rgba(255,255,255,0.05);border-radius:10px;overflow:hidden;"><div style="height:100%;width:' + Math.min(pct,100) + '%;background:linear-gradient(90deg,var(--success),var(--primary));border-radius:10px;"></div></div>' +
+        '<details open style="margin-top:12px;">' +
+        '<summary style="cursor:pointer;font-size:12px;color:var(--subtext);font-weight:600;margin-bottom:8px;">💳 Payments (' + (jw.payments||[]).length + ')' + ((jw.payments||[]).length ? ' · paid ₹' + paid.toLocaleString('en-IN') + ' of ₹' + contractVal.toLocaleString('en-IN') : '') + '</summary>' +
+        (paymentRows || '<div style="font-size:12px;color:var(--subtext);padding:6px 2px;">No payments recorded yet.</div>') +
+        '<button onclick="openAddPayment(' + idx + ')" style="margin-top:6px;background:none;border:1px dashed var(--border);color:var(--primary);padding:7px 12px;border-radius:8px;cursor:pointer;font-size:12px;width:100%;">+ Add payment</button>' +
+        '</details>' +
         '</div>';
     }).join('');
     // Update pending badge on Pay Requests tab
@@ -3243,8 +3253,31 @@ function renderProjects() {
     showToast('Job work saved!');
   }
 
+  function formatPayDate(d) {
+    if (!d) return '-';
+    const dt = new Date(d + 'T00:00:00');
+    return isNaN(dt) ? d : dt.toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' });
+  }
+
+  function editPayment(jwIdx, payIdx) {
+    const jw = currentJobWorks[jwIdx];
+    const pay = jw && (jw.payments || [])[payIdx];
+    if (!pay) return;
+    openAddPayment(jwIdx);
+    window._editingPayIdx = payIdx;
+    document.getElementById('payAmount').value = pay.amount;
+    document.getElementById('payMode').value = pay.mode || 'Cash';
+    document.getElementById('payDate').value = pay.date || '';
+    document.getElementById('payNote').value = pay.note || '';
+    document.getElementById('payModalTitle').innerHTML = '<i class="fas fa-rupee-sign"></i> Edit Payment';
+    document.getElementById('paySaveBtn').innerHTML = '<i class="fas fa-save"></i> Save Changes';
+  }
+
   function openAddPayment(jwIdx) {
     window._payingJwIdx = jwIdx;
+    window._editingPayIdx = null;
+    document.getElementById('payModalTitle').innerHTML = '<i class="fas fa-rupee-sign"></i> Log Payment';
+    document.getElementById('paySaveBtn').innerHTML = '<i class="fas fa-save"></i> Log Payment';
     const picker = document.getElementById('payJobWorkPicker');
     if (picker) picker.style.display = 'none';
     document.getElementById('payAmount').value = '';
@@ -3254,7 +3287,9 @@ function renderProjects() {
     document.getElementById('addPaymentModal').classList.add('show');
   }
 
+  let isSavingPayment = false;
   async function savePayment() {
+    if (isSavingPayment) return;
     const amount = parseFloat(document.getElementById('payAmount').value);
     const mode = document.getElementById('payMode').value;
     const date = document.getElementById('payDate').value;
@@ -3262,20 +3297,31 @@ function renderProjects() {
     if (!amount || isNaN(amount) || amount <= 0) { showToast('Enter valid amount', 'danger'); return; }
     const jw = currentJobWorks[window._payingJwIdx];
     if (!jw) { showToast('Job work not found', 'danger'); return; }
-    const currentPaid = (jw.payments||[]).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
+    const editIdx = window._editingPayIdx;
+    const editing = editIdx !== null && editIdx !== undefined && (jw.payments || [])[editIdx];
+    const currentPaid = (jw.payments||[]).reduce(function(s,p,i){ return s + (editing && i === editIdx ? 0 : parseFloat(p.amount||0)); }, 0);
     const contractVal = parseFloat(jw.contractValue||0);
     const remaining = contractVal - currentPaid;
     if (amount > remaining) {
-      showToast('Cannot exceed contract! Remaining: ₹' + remaining.toLocaleString('en-IN'), 'danger');
-      return;
+      const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
+      const isAdmin = ['admin','superadmin'].includes(role);
+      const over = amount - remaining;
+      if (!isAdmin) { showToast('Cannot exceed contract! Remaining: ₹' + remaining.toLocaleString('en-IN'), 'danger'); return; }
+      if (!confirm('This is ₹' + over.toLocaleString('en-IN') + ' more than the contract value (₹' + contractVal.toLocaleString('en-IN') + ').\n\nSave anyway? (Edit the job work contract value if it is wrong.)')) return;
     }
-    const payment = { amount: amount, mode: mode, date: date, note: note, addedAt: new Date().toISOString() };
-    jw.payments = jw.payments || [];
-    jw.payments.push(payment);
-    await saveJobWorksToFirestore();
-    document.getElementById('addPaymentModal').classList.remove('show');
-    renderJobWorks();
-    showToast('Payout logged!');
+    isSavingPayment = true;
+    try {
+      jw.payments = jw.payments || [];
+      if (editing) {
+        jw.payments[editIdx] = Object.assign({}, jw.payments[editIdx], { amount: amount, mode: mode, date: date, note: note, editedAt: new Date().toISOString() });
+      } else {
+        jw.payments.push({ amount: amount, mode: mode, date: date, note: note, addedAt: new Date().toISOString() });
+      }
+      await saveJobWorksToFirestore();
+      document.getElementById('addPaymentModal').classList.remove('show');
+      renderJobWorks();
+      showToast(editing ? 'Payment updated!' : 'Payout logged!');
+    } finally { isSavingPayment = false; }
   }
 
   function deleteJobWork(idx) {
@@ -3377,7 +3423,10 @@ function renderProjects() {
   }
 
   async function deletePayment(jwIdx, payIdx) {
-    if (!confirm('Delete this payment?')) return;
+    const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
+    if (!['admin','superadmin'].includes(role)) { showToast('Only admin can delete payments', 'danger'); return; }
+    const pay = (currentJobWorks[jwIdx].payments || [])[payIdx];
+    if (!pay || !confirm('Delete this payment of ₹' + parseFloat(pay.amount||0).toLocaleString('en-IN') + ' (' + formatPayDate(pay.date) + ')?')) return;
     currentJobWorks[jwIdx].payments.splice(payIdx, 1);
     await saveJobWorksToFirestore();
     renderJobWorks();
@@ -3787,7 +3836,7 @@ function renderProjects() {
 <div class="modal-overlay" id="addPaymentModal">
   <div class="modal" style="max-width:400px">
     <div class="modal-header">
-      <h3><i class="fas fa-rupee-sign"></i> Log Payment</h3>
+      <h3 id="payModalTitle"><i class="fas fa-rupee-sign"></i> Log Payment</h3>
       <button class="modal-close" onclick="document.getElementById('addPaymentModal').classList.remove('show')"><i class="fas fa-times"></i></button>
     </div>
     <div class="modal-body">
@@ -3818,7 +3867,7 @@ function renderProjects() {
     </div>
     <div class="modal-footer">
       <button class="btn btn-danger" onclick="document.getElementById('addPaymentModal').classList.remove('show')"><i class="fas fa-times"></i> Cancel</button>
-      <button class="btn btn-primary" onclick="savePayment()"><i class="fas fa-save"></i> Log Payment</button>
+      <button class="btn btn-primary" id="paySaveBtn" onclick="savePayment()"><i class="fas fa-save"></i> Log Payment</button>
     </div>
   </div>
 </div>
