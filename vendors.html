@@ -305,13 +305,33 @@
     deletingId = null;
   }
 
+  let isSavingVendor = false;
   async function saveVendor() {
+    if (isSavingVendor) return;
     const name = document.getElementById('vendorName').value.trim();
     const phone = document.getElementById('vendorPhone').value.trim();
     const workType = document.getElementById('vendorWorkType').value;
     if (!name) { showToast('❌ Enter vendor name', 'danger'); return; }
-    if (!phone || phone.length !== 10) { showToast('❌ Enter valid 10-digit phone', 'danger'); return; }
+    if (!/^[6-9]\d{9}$/.test(phone) || new Set(phone.split('')).size <= 2) { showToast('❌ Enter a valid 10-digit mobile number', 'danger'); return; }
     if (!workType) { showToast('❌ Select work type', 'danger'); return; }
+    isSavingVendor = true;
+    try {
+      // No two vendors may share a phone number (checked against the loaded list and the live database)
+      const samePhone = vendors.find(v => v.id !== editingId && String(v.phone || '').replace(/\D/g, '').slice(-10) === phone);
+      let other = samePhone ? { name: samePhone.name } : null;
+      if (!other) {
+        const q = await vendorsRef.where('phone', '==', phone).get();
+        const hit = q.docs.find(d => d.id !== editingId);
+        if (hit) other = { name: hit.data().name };
+      }
+      if (other) { showToast('❌ This phone number already belongs to vendor "' + other.name + '"', 'danger'); isSavingVendor = false; return; }
+      // Job works refer to vendors by name, so two vendors must not share a name either
+      const oldName = editingId ? ((vendors.find(v => v.id === editingId) || {}).name || '') : '';
+      if (!editingId || oldName.trim().toLowerCase() !== name.toLowerCase()) {
+        const sameName = vendors.find(v => v.id !== editingId && (v.name || '').trim().toLowerCase() === name.toLowerCase());
+        if (sameName) { showToast('❌ A vendor named "' + sameName.name + '" already exists (' + sameName.phone + '). Use a different name.', 'danger'); isSavingVendor = false; return; }
+      }
+    } catch (e) { console.warn('duplicate check failed', e); }
     const data = {
       name, phone, workType,
       gst: document.getElementById('vendorGst').value.trim(),
@@ -334,6 +354,7 @@
     } catch (err) {
       showToast('❌ Error: ' + err.message, 'danger');
     }
+    isSavingVendor = false;
   }
 
   function deleteVendor(id) {
