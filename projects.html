@@ -972,6 +972,9 @@
           <button class="exp-subtab" onclick="switchExpSubTab('requests')" id="exptab-requests" style="padding:8px 16px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--subtext);cursor:pointer;font-size:13px;font-weight:600;">
             <i class="fas fa-clock"></i> Pay Requests <span id="prPendingBadge" style="display:none;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;margin-left:4px;">0</span>
           </button>
+          <button class="exp-subtab" onclick="switchExpSubTab('staffexp')" id="exptab-staffexp" style="padding:8px 16px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--subtext);cursor:pointer;font-size:13px;font-weight:600;">
+            <i class="fas fa-user-clock"></i> Staff &amp; Site
+          </button>
           <button class="exp-subtab" onclick="switchExpSubTab('summary')" id="exptab-summary" style="padding:8px 16px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--subtext);cursor:pointer;font-size:13px;font-weight:600;">
             <i class="fas fa-wallet"></i> Summary
           </button>
@@ -1015,6 +1018,18 @@
         </div>
 
         <!-- SUMMARY SUB-SECTION -->
+        <!-- STAFF & SITE EXPENSES SUB-SECTION -->
+        <div id="expsec-staffexp" style="display:none;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <div id="seChips" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+            <button class="btn btn-primary" id="seAddBtn" onclick="openStaffExp(null)" style="font-size:13px;padding:9px 18px;">
+              <i class="fas fa-plus"></i> Add Expense
+            </button>
+          </div>
+          <div id="seTotals" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:14px;"></div>
+          <div id="seList"></div>
+        </div>
+
         <div id="expsec-summary" style="display:none;">
           <div style="background:linear-gradient(145deg,var(--card2),var(--card));border-radius:14px;padding:16px;margin-bottom:16px;border:1px solid var(--border);">
             <!-- Overall Row -->
@@ -1048,6 +1063,16 @@
                   <div style="font-size:10px;color:var(--subtext);">Pending</div>
                   <div id="expAddBalance" style="font-size:16px;font-weight:700;color:var(--danger);">₹0</div>
                 </div>
+              </div>
+            </div>
+            <!-- Staff & Site Expenses + total spend -->
+            <div style="border-top:1px solid var(--border);padding-top:12px;margin-top:12px;">
+              <div style="font-size:11px;color:var(--info);font-weight:600;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;"><i class="fas fa-user-clock" style="margin-right:4px;"></i>Staff &amp; Site Expenses</div>
+              <div id="expStaffBreakdown" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin-bottom:12px;"></div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+                <div style="text-align:center;background:rgba(33,150,243,0.08);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Vendors paid</div><div id="expVendorsPaid" style="font-size:16px;font-weight:700;color:var(--success);">₹0</div></div>
+                <div style="text-align:center;background:rgba(33,150,243,0.08);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Staff &amp; site</div><div id="expStaffTotal" style="font-size:16px;font-weight:700;color:var(--info);">₹0</div></div>
+                <div style="text-align:center;background:rgba(200,169,110,0.12);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Total spend</div><div id="expTotalSpend" style="font-size:16px;font-weight:700;color:var(--primary);">₹0</div></div>
               </div>
             </div>
           </div>
@@ -3075,6 +3100,7 @@ function renderProjects() {
     const proj = projects.find(p => p.id === pid);
     if (!proj) return;
     currentJobWorks = proj.jobWorks || [];
+    currentStaffExp = proj.staffExpenses || [];
     // Cache vendor phones for call/whatsapp buttons
     if (!window._vendorPhoneMap) {
       db.collection('vendors').get().then(function(snap) {
@@ -3231,6 +3257,7 @@ function renderProjects() {
     if (elAC) elAC.textContent = '\u20b9' + addContract.toLocaleString('en-IN');
     if (elAP) elAP.textContent = '\u20b9' + addPaid.toLocaleString('en-IN');
     if (elAB) elAB.textContent = '\u20b9' + addBalance.toLocaleString('en-IN');
+    updateExpSummaryExtra(totalPaid);
     const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
     const isAdmin = ['admin','superadmin'].includes(role);
     const qb = document.getElementById('qawBtn'); if (qb) qb.style.display = canAddAdditions() ? '' : 'none';
@@ -3351,6 +3378,154 @@ function renderProjects() {
         sel.appendChild(opt);
       });
     } catch(e) { console.error(e); }
+  }
+
+  // ─── STAFF & SITE EXPENSES (salary, lodging, food, transport ...) ───
+  let currentStaffExp = [];
+  let seFilter = 'all', _editingSeIdx = null, isSavingSE = false;
+  const SE_CATEGORIES = [
+    { k: 'Salary',     icon: '💼', color: '#9c27b0' },
+    { k: 'Lodging',    icon: '🏨', color: '#2196f3' },
+    { k: 'Food',       icon: '🍽️', color: '#ff9800' },
+    { k: 'Transport',  icon: '🚗', color: '#4caf50' },
+    { k: 'Fuel',       icon: '⛽', color: '#f44336' },
+    { k: 'Site misc',  icon: '🧰', color: '#00bcd4' },
+    { k: 'Other',      icon: '📌', color: '#8888aa' }
+  ];
+  function seRole() { return currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || ''; }
+  function canSeeSalary() { return ['admin','superadmin','accounts','manager'].includes(seRole()); }
+  function canAddStaffExp() { return ['admin','superadmin','manager','accounts','projectmanager','supervisor'].includes(seRole()); }
+  function visibleSE() { return (currentStaffExp || []).map(function(e, i){ return { e: e, i: i }; }).filter(function(x){ return x.e.category !== 'Salary' || canSeeSalary(); }); }
+  function seTotal(list) { return list.reduce(function(s, x){ return s + parseFloat((x.e || x).amount || 0); }, 0); }
+  const inrFmt = function(n){ return '₹' + Number(n || 0).toLocaleString('en-IN'); };
+
+  function renderStaffExpenses() {
+    const list = document.getElementById('seList');
+    if (!list) return;
+    const all = visibleSE();
+    const cats = SE_CATEGORIES.filter(function(c){ return c.k !== 'Salary' || canSeeSalary(); });
+    document.getElementById('seAddBtn').style.display = canAddStaffExp() ? '' : 'none';
+    document.getElementById('seChips').innerHTML = ['all'].concat(cats.map(function(c){ return c.k; })).map(function(k) {
+      const c = SE_CATEGORIES.find(function(x){ return x.k === k; });
+      const on = seFilter === k;
+      return '<button onclick="setSeFilter(\'' + k + '\')" style="padding:6px 12px;border-radius:16px;border:1px solid ' + (on ? 'var(--primary)' : 'var(--border)') + ';background:' + (on ? 'var(--primary-glow)' : 'transparent') + ';color:' + (on ? 'var(--primary)' : 'var(--subtext)') + ';cursor:pointer;font-size:12px;font-weight:600;">' + (c ? c.icon + ' ' : '') + (k === 'all' ? 'All' : k) + '</button>';
+    }).join('');
+    document.getElementById('seTotals').innerHTML =
+      '<div style="text-align:center;background:rgba(200,169,110,0.12);border-radius:10px;padding:10px;"><div style="font-size:10px;color:var(--subtext);text-transform:uppercase;">Total</div><div style="font-size:17px;font-weight:700;color:var(--primary);">' + inrFmt(seTotal(all)) + '</div></div>' +
+      cats.map(function(c) {
+        const t = seTotal(all.filter(function(x){ return x.e.category === c.k; }));
+        return t > 0 ? '<div style="text-align:center;background:rgba(255,255,255,0.04);border-radius:10px;padding:10px;"><div style="font-size:10px;color:var(--subtext);">' + c.icon + ' ' + c.k + '</div><div style="font-size:15px;font-weight:700;color:' + c.color + ';">' + inrFmt(t) + '</div></div>' : '';
+      }).join('');
+    const rows = all.filter(function(x){ return seFilter === 'all' || x.e.category === seFilter; })
+      .sort(function(a, b){ return (b.e.date || '').localeCompare(a.e.date || '') || (b.e.addedAt || '').localeCompare(a.e.addedAt || ''); });
+    if (!rows.length) { list.innerHTML = '<div style="text-align:center;padding:36px;color:var(--subtext)"><i class="fas fa-user-clock" style="font-size:36px;opacity:0.3;display:block;margin-bottom:10px"></i><p>No expenses recorded yet</p></div>'; return; }
+    const admin = isAdminUser();
+    list.innerHTML = rows.map(function(x) {
+      const e = x.e, c = SE_CATEGORIES.find(function(k){ return k.k === e.category; }) || SE_CATEGORIES[SE_CATEGORIES.length - 1];
+      const modeCls = 'mode-' + (e.mode || 'cash').toLowerCase();
+      return '<div class="payment-log-item" style="padding:12px 14px;margin-bottom:8px;">' +
+        '<div style="flex:1;min-width:0;">' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span style="font-size:11px;color:var(--subtext);">' + formatPayDate(e.date) + '</span>' +
+          '<span class="payment-mode-badge" style="background:' + c.color + '22;color:' + c.color + ';">' + c.icon + ' ' + escHtml(e.category) + '</span>' +
+          '<span class="payment-mode-badge ' + modeCls + '">' + escHtml(e.mode || 'Cash') + '</span></div>' +
+          '<div style="margin-top:5px;font-size:13px;color:var(--text);">' + escHtml(e.description || '') + (e.paidTo ? ' <span style="color:var(--subtext);">— ' + escHtml(e.paidTo) + '</span>' : '') + '</div>' +
+          (e.link ? '<a href="' + escHtml(e.link) + '" target="_blank" style="font-size:11px;color:var(--primary);">🔗 Bill / receipt</a> ' : '') +
+          '<div style="font-size:10px;color:var(--subtext);margin-top:2px;">Added by ' + escHtml(e.addedBy || '-') + '</div></div>' +
+        '<div style="display:flex;align-items:center;gap:8px;"><strong style="color:var(--text);">' + inrFmt(e.amount) + '</strong>' +
+        (admin ? '<button class="icon-btn edit" onclick="openStaffExp(' + x.i + ')" title="Edit" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-edit"></i></button>' +
+                 '<button class="icon-btn delete" onclick="deleteStaffExp(' + x.i + ')" title="Delete" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-trash"></i></button>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+  function setSeFilter(k) { seFilter = k; renderStaffExpenses(); }
+
+  function updateExpSummaryExtra(vendorsPaid) {
+    const el = document.getElementById('expStaffBreakdown');
+    if (!el) return;
+    const all = visibleSE(), total = seTotal(all);
+    el.innerHTML = SE_CATEGORIES.map(function(c) {
+      const t = seTotal(all.filter(function(x){ return x.e.category === c.k; }));
+      return t > 0 ? '<div style="text-align:center;background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">' + c.icon + ' ' + c.k + '</div><div style="font-size:14px;font-weight:700;color:' + c.color + ';">' + inrFmt(t) + '</div></div>' : '';
+    }).join('') || '<div style="font-size:12px;color:var(--subtext);">No staff or site expenses yet.</div>';
+    document.getElementById('expVendorsPaid').textContent = inrFmt(vendorsPaid);
+    document.getElementById('expStaffTotal').textContent = inrFmt(total);
+    document.getElementById('expTotalSpend').textContent = inrFmt(vendorsPaid + total);
+  }
+
+  async function openStaffExp(idx) {
+    const e = (idx !== null && idx !== undefined) ? currentStaffExp[idx] : null;
+    _editingSeIdx = e ? idx : null;
+    document.getElementById('seTitle').textContent = e ? 'Edit expense' : 'Add expense';
+    document.getElementById('seCategory').innerHTML = SE_CATEGORIES.filter(function(c){ return c.k !== 'Salary' || canSeeSalary(); })
+      .map(function(c){ return '<option value="' + c.k + '">' + c.icon + ' ' + c.k + '</option>'; }).join('');
+    document.getElementById('seCategory').value = e ? e.category : (seFilter !== 'all' ? seFilter : 'Food');
+    document.getElementById('sePaidTo').value = e ? (e.paidTo || '') : '';
+    document.getElementById('seDesc').value = e ? (e.description || '') : '';
+    document.getElementById('seAmount').value = e ? e.amount : '';
+    document.getElementById('seDate').value = e ? (e.date || '') : new Date().toISOString().split('T')[0];
+    document.getElementById('seMode').value = e ? (e.mode || 'Cash') : 'Cash';
+    document.getElementById('seLink').value = e ? (e.link || '') : '';
+    document.getElementById('staffExpModal').classList.add('show');
+    if (!window._seNames) {
+      try { const us = await db.collection('users').get(); window._seNames = []; us.forEach(function(d){ const n = d.data().name; if (n) window._seNames.push(n); }); } catch (x) { window._seNames = []; }
+      document.getElementById('seUsersList').innerHTML = window._seNames.map(function(n){ return '<option value="' + escHtml(n) + '">'; }).join('');
+    } else if (!document.getElementById('seUsersList').children.length) {
+      document.getElementById('seUsersList').innerHTML = window._seNames.map(function(n){ return '<option value="' + escHtml(n) + '">'; }).join('');
+    }
+  }
+  function closeStaffExp() { document.getElementById('staffExpModal').classList.remove('show'); }
+
+  async function saveStaffExp() {
+    if (isSavingSE) return;
+    const category = document.getElementById('seCategory').value;
+    const description = document.getElementById('seDesc').value.trim();
+    const amount = parseFloat(document.getElementById('seAmount').value);
+    const paidTo = document.getElementById('sePaidTo').value.trim();
+    const date = document.getElementById('seDate').value || new Date().toISOString().split('T')[0];
+    if (!category) { showToast('Select a category', 'danger'); return; }
+    if (!description) { showToast('Enter the details', 'danger'); return; }
+    if (!amount || isNaN(amount) || amount <= 0) { showToast('Enter a valid amount', 'danger'); return; }
+    if (category === 'Salary' && !canSeeSalary()) { showToast('You cannot add salary entries', 'danger'); return; }
+    if (_editingSeIdx === null) {
+      const recent = currentStaffExp.some(function(e) {
+        return e.category === category && parseFloat(e.amount) === amount && e.date === date && (e.paidTo || '') === paidTo && (Date.now() - new Date(e.addedAt || 0).getTime()) < 10 * 60 * 1000;
+      });
+      if (recent && !confirm('An identical expense was just added. Add it again?')) return;
+    }
+    isSavingSE = true;
+    document.getElementById('seSaveBtn').disabled = true;
+    try {
+      const entry = { category: category, paidTo: paidTo, description: description, amount: amount, date: date, mode: document.getElementById('seMode').value, link: document.getElementById('seLink').value.trim() };
+      if (_editingSeIdx !== null) {
+        currentStaffExp[_editingSeIdx] = Object.assign({}, currentStaffExp[_editingSeIdx], entry, { editedAt: new Date().toISOString() });
+      } else {
+        currentStaffExp.push(Object.assign(entry, { addedBy: currentUserName || '', addedAt: new Date().toISOString() }));
+      }
+      await saveStaffExpToFirestore();
+      closeStaffExp();
+      renderStaffExpenses();
+      renderJobWorks();
+      showToast('✅ Expense saved — ' + inrFmt(amount));
+    } finally { isSavingSE = false; document.getElementById('seSaveBtn').disabled = false; }
+  }
+
+  async function deleteStaffExp(idx) {
+    const e = currentStaffExp[idx];
+    if (!e || !isAdminUser()) return;
+    if (!confirm('Delete this expense: ' + (e.description || e.category) + ' (' + inrFmt(e.amount) + ')?')) return;
+    currentStaffExp.splice(idx, 1);
+    await saveStaffExpToFirestore();
+    renderStaffExpenses();
+    renderJobWorks();
+    showToast('Expense deleted', 'danger');
+  }
+
+  async function saveStaffExpToFirestore() {
+    try {
+      await db.collection('projects').doc(currentProjectIdForExp).update({ staffExpenses: currentStaffExp });
+      const i = projects.findIndex(function(p){ return p.id === currentProjectIdForExp; });
+      if (i !== -1) projects[i].staffExpenses = currentStaffExp;
+    } catch (e) { showToast('Error saving: ' + e.message, 'danger'); throw e; }
   }
 
   // ─── QUICK "ADDITIONAL WORK" ENTRY: vendor + details + quoted + paid in one window ───
@@ -3598,6 +3773,9 @@ function renderProjects() {
     var secPO = document.getElementById('expsec-payouts');
     var secRQ = document.getElementById('expsec-requests');
     var secSM = document.getElementById('expsec-summary');
+    var secSE = document.getElementById('expsec-staffexp');
+    if (secSE) secSE.style.display = (tab === 'staffexp') ? 'block' : 'none';
+    if (tab === 'staffexp') renderStaffExpenses();
     if (secJW) secJW.style.display = (tab === 'jobworks') ? 'block' : 'none';
     if (secPO) secPO.style.display = (tab === 'payouts') ? 'block' : 'none';
     if (secRQ) secRQ.style.display = (tab === 'requests') ? 'block' : 'none';
@@ -4122,6 +4300,29 @@ function renderProjects() {
   </div>
 </div>
 
+
+<!-- STAFF & SITE EXPENSE MODAL -->
+<div class="modal-overlay" id="staffExpModal">
+  <div class="modal" style="max-width:440px">
+    <div class="modal-header">
+      <h3><i class="fas fa-user-clock"></i> <span id="seTitle">Add expense</span></h3>
+      <button class="modal-close" onclick="closeStaffExp()"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="mform-group"><label>Category *</label><select id="seCategory"></select></div>
+      <div class="mform-group"><label>Paid to / staff name</label><input type="text" id="sePaidTo" list="seUsersList" placeholder="e.g. Ravi Kumar / hotel name"/><datalist id="seUsersList"></datalist></div>
+      <div class="mform-group"><label>Details *</label><input type="text" id="seDesc" placeholder="e.g. October salary share / 5 nights stay / lunch for team"/></div>
+      <div class="mform-group"><label>Amount (Rs) *</label><input type="number" id="seAmount" placeholder="e.g. 4500"/></div>
+      <div class="mform-group"><label>Date</label><input type="date" id="seDate"/></div>
+      <div class="mform-group"><label>Payment mode</label><select id="seMode"><option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Transfer">Bank Transfer</option></select></div>
+      <div class="mform-group"><label>Bill / receipt link (optional)</label><input type="url" id="seLink" placeholder="https://drive.google.com/..."/></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" onclick="closeStaffExp()"><i class="fas fa-times"></i> Cancel</button>
+      <button class="btn btn-primary" id="seSaveBtn" onclick="saveStaffExp()"><i class="fas fa-save"></i> Save</button>
+    </div>
+  </div>
+</div>
 
 <!-- QUICK ADDITIONAL WORK MODAL -->
 <div class="modal-overlay" id="qawModal">
