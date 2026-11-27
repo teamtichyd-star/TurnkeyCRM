@@ -1072,8 +1072,14 @@
               <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
                 <div style="text-align:center;background:rgba(33,150,243,0.08);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Vendors paid</div><div id="expVendorsPaid" style="font-size:16px;font-weight:700;color:var(--success);">₹0</div></div>
                 <div style="text-align:center;background:rgba(33,150,243,0.08);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Staff &amp; site</div><div id="expStaffTotal" style="font-size:16px;font-weight:700;color:var(--info);">₹0</div></div>
-                <div style="text-align:center;background:rgba(200,169,110,0.12);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Total spend</div><div id="expTotalSpend" style="font-size:16px;font-weight:700;color:var(--primary);">₹0</div></div>
+                <div style="text-align:center;background:rgba(200,169,110,0.12);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Spent so far</div><div id="expTotalSpend" style="font-size:16px;font-weight:700;color:var(--primary);">₹0</div></div>
               </div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;">
+                <div style="text-align:center;background:rgba(255,152,0,0.10);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Yet to pay (vendors)</div><div id="expYetToPay" style="font-size:16px;font-weight:700;color:var(--warning);">₹0</div></div>
+                <div style="text-align:center;background:rgba(244,67,54,0.08);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Pay requests pending</div><div id="expReqPending" style="font-size:16px;font-weight:700;color:var(--danger);">₹0</div></div>
+                <div style="text-align:center;background:rgba(76,175,80,0.10);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">Total project cost</div><div id="expTotalCost" style="font-size:16px;font-weight:700;color:var(--success);">₹0</div></div>
+              </div>
+              <div style="font-size:10px;color:var(--subtext);margin-top:8px;line-height:1.5;">Spent so far = vendors paid + staff &amp; site. Yet to pay = contract (incl. additional work) minus paid, per job work. Total project cost = all contracts + staff &amp; site (paid and still to pay).</div>
             </div>
           </div>
         </div>
@@ -3447,9 +3453,20 @@ function renderProjects() {
       const t = seTotal(all.filter(function(x){ return x.e.category === c.k; }));
       return t > 0 ? '<div style="text-align:center;background:rgba(255,255,255,0.04);border-radius:8px;padding:8px;"><div style="font-size:10px;color:var(--subtext);">' + c.icon + ' ' + c.k + '</div><div style="font-size:14px;font-weight:700;color:' + c.color + ';">' + inrFmt(t) + '</div></div>' : '';
     }).join('') || '<div style="font-size:12px;color:var(--subtext);">No staff or site expenses yet.</div>';
+    let yetToPay = 0, reqPending = 0, contractTotal = 0;
+    (currentJobWorks || []).forEach(function(jw) {
+      const paid = (jw.payments || []).reduce(function(s, p){ return s + parseFloat(p.amount || 0); }, 0);
+      const c = jwTotal(jw);
+      contractTotal += c;
+      yetToPay += Math.max(0, c - paid);
+      (jw.paymentRequests || []).forEach(function(r){ if (r.status === 'pending') reqPending += parseFloat(r.amount || 0); });
+    });
     document.getElementById('expVendorsPaid').textContent = inrFmt(vendorsPaid);
     document.getElementById('expStaffTotal').textContent = inrFmt(total);
     document.getElementById('expTotalSpend').textContent = inrFmt(vendorsPaid + total);
+    document.getElementById('expYetToPay').textContent = inrFmt(yetToPay);
+    document.getElementById('expReqPending').textContent = inrFmt(reqPending);
+    document.getElementById('expTotalCost').textContent = inrFmt(contractTotal + total);
   }
 
   async function openStaffExp(idx) {
