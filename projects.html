@@ -3084,13 +3084,130 @@ function renderProjects() {
     }
   }
 
+  // ─── CONTRACT TOTAL = base contract + approved additions (extra work / bills) ───
+  function jwBase(jw) { return parseFloat(jw.contractValue || 0); }
+  function jwAdditionsTotal(jw) { return (jw.additions || []).reduce(function(s, a){ return s + parseFloat(a.amount || 0); }, 0); }
+  function jwTotal(jw) { return jwBase(jw) + jwAdditionsTotal(jw); }
+  function escHtml(v) { return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function canAddAdditions() {
+    const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
+    return ['admin','superadmin','manager','accounts','projectmanager'].includes(role);
+  }
+  function isAdminUser() {
+    const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
+    return ['admin','superadmin'].includes(role);
+  }
+
+  let _detailsJwIdx = null;
+  function openContractDetails(idx) {
+    _detailsJwIdx = idx;
+    renderContractDetails();
+    document.getElementById('contractDetailsModal').classList.add('show');
+  }
+  function closeContractDetails() {
+    document.getElementById('contractDetailsModal').classList.remove('show');
+    _detailsJwIdx = null;
+  }
+  function renderContractDetails() {
+    const jw = currentJobWorks[_detailsJwIdx];
+    if (!jw) return;
+    const paid = (jw.payments || []).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
+    const total = jwTotal(jw), bal = total - paid;
+    const inr = function(n){ return '₹' + Number(n).toLocaleString('en-IN'); };
+    const adds = (jw.additions || []).map(function(a, ai){ return { a: a, ai: ai }; })
+      .sort(function(x,y){ return (x.a.date || '').localeCompare(y.a.date || ''); });
+    const admin = isAdminUser();
+    document.getElementById('cdTitle').textContent = (jw.workType || 'Job Work') + (jw.vendorName ? ' — ' + jw.vendorName : '');
+    document.getElementById('cdBody').innerHTML =
+      '<div class="payment-log-item" style="padding:12px 14px;"><div><strong>Base contract</strong><div style="font-size:11px;color:var(--subtext);margin-top:2px;">' + escHtml(jw.category || 'In Quote') + (jw.notes ? ' · ' + escHtml(jw.notes) : '') + '</div></div><strong>' + inr(jwBase(jw)) + '</strong></div>' +
+      (adds.length ? '<div style="font-size:11px;color:var(--subtext);text-transform:uppercase;letter-spacing:.7px;margin:14px 0 6px;">Added to contract (' + adds.length + ')</div>' : '<div style="font-size:12px;color:var(--subtext);margin:14px 2px;">No additional work or bills added yet.</div>') +
+      adds.map(function(item) {
+        const a = item.a;
+        return '<div class="payment-log-item" style="padding:10px 12px;">' +
+          '<div style="flex:1;min-width:0;"><span style="font-size:11px;color:var(--subtext);margin-right:8px;">' + formatPayDate(a.date) + '</span>' +
+          '<span class="payment-mode-badge" style="background:rgba(255,152,0,0.15);color:var(--warning);">' + escHtml(a.type || 'Additional work') + '</span>' +
+          '<div style="margin-top:4px;font-size:13px;">' + escHtml(a.description || '') + '</div>' +
+          (a.link ? '<a href="' + escHtml(a.link) + '" target="_blank" style="font-size:11px;color:var(--primary);">🔗 View bill / document</a>' : '') +
+          '<div style="font-size:10px;color:var(--subtext);margin-top:2px;">Added by ' + escHtml(a.addedBy || '-') + '</div></div>' +
+          '<div style="display:flex;align-items:center;gap:8px;"><strong style="color:var(--warning);">+' + inr(a.amount) + '</strong>' +
+          (admin ? '<button class="icon-btn edit" onclick="openAddition(' + item.ai + ')" title="Edit" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-edit"></i></button>' +
+                   '<button class="icon-btn delete" onclick="deleteAddition(' + item.ai + ')" title="Delete" style="width:26px;height:26px;font-size:11px;"><i class="fas fa-trash"></i></button>' : '') +
+          '</div></div>';
+      }).join('') +
+      '<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;">' +
+        '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Total contract</div><div class="jobwork-amount-val" style="color:var(--primary);">' + inr(total) + '</div></div>' +
+        '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Paid</div><div class="jobwork-amount-val" style="color:var(--success);">' + inr(paid) + '</div></div>' +
+        '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Balance</div><div class="jobwork-amount-val" style="color:' + (bal > 0 ? 'var(--warning)' : (bal < 0 ? 'var(--danger)' : 'var(--success)')) + ';">' + inr(Math.abs(bal)) + '</div></div>' +
+      '</div>';
+    document.getElementById('cdAddBtn').style.display = canAddAdditions() ? 'inline-flex' : 'none';
+  }
+
+  let _editingAddIdx = null, isSavingAddition = false;
+  function openAddition(ai) {
+    if (_detailsJwIdx === null) return;
+    const jw = currentJobWorks[_detailsJwIdx];
+    const a = (ai !== undefined && ai !== null) ? (jw.additions || [])[ai] : null;
+    _editingAddIdx = a ? ai : null;
+    document.getElementById('addTitle').textContent = a ? 'Edit addition' : 'Add bill / additional work';
+    document.getElementById('addType').value = a ? (a.type || 'Additional work') : 'Additional work';
+    document.getElementById('addDesc').value = a ? (a.description || '') : '';
+    document.getElementById('addAmount').value = a ? a.amount : '';
+    document.getElementById('addDate').value = a ? (a.date || '') : new Date().toISOString().split('T')[0];
+    document.getElementById('addLink').value = a ? (a.link || '') : '';
+    document.getElementById('additionModal').classList.add('show');
+  }
+  function openAddAdditionFor(idx) { _detailsJwIdx = idx; openAddition(null); }
+  function closeAddition() { document.getElementById('additionModal').classList.remove('show'); }
+
+  async function saveAddition() {
+    if (isSavingAddition) return;
+    const jw = currentJobWorks[_detailsJwIdx];
+    if (!jw) return;
+    const description = document.getElementById('addDesc').value.trim();
+    const amount = parseFloat(document.getElementById('addAmount').value);
+    if (!description) { showToast('Enter what the bill / extra work is for', 'danger'); return; }
+    if (!amount || isNaN(amount) || amount <= 0) { showToast('Enter a valid amount', 'danger'); return; }
+    isSavingAddition = true;
+    try {
+      jw.additions = jw.additions || [];
+      const entry = {
+        type: document.getElementById('addType').value,
+        description: description, amount: amount,
+        date: document.getElementById('addDate').value,
+        link: document.getElementById('addLink').value.trim()
+      };
+      if (_editingAddIdx !== null) {
+        jw.additions[_editingAddIdx] = Object.assign({}, jw.additions[_editingAddIdx], entry, { editedAt: new Date().toISOString() });
+      } else {
+        jw.additions.push(Object.assign(entry, { addedBy: currentUserName || '', addedAt: new Date().toISOString() }));
+      }
+      await saveJobWorksToFirestore();
+      closeAddition();
+      renderJobWorks();
+      if (document.getElementById('contractDetailsModal').classList.contains('show')) renderContractDetails();
+      showToast('Added to contract — new total ₹' + jwTotal(jw).toLocaleString('en-IN'));
+    } finally { isSavingAddition = false; }
+  }
+
+  async function deleteAddition(ai) {
+    const jw = currentJobWorks[_detailsJwIdx];
+    const a = jw && (jw.additions || [])[ai];
+    if (!a || !isAdminUser()) return;
+    if (!confirm('Remove "' + (a.description || 'this item') + '" (₹' + parseFloat(a.amount||0).toLocaleString('en-IN') + ') from the contract?')) return;
+    jw.additions.splice(ai, 1);
+    await saveJobWorksToFirestore();
+    renderJobWorks();
+    renderContractDetails();
+    showToast('Removed from contract', 'danger');
+  }
+
   function renderJobWorks() {
     const container = document.getElementById('jobWorksList');
     if (!container) return;
     renderPayouts();
     let totalContract = 0, totalPaid = 0, addContract = 0, addPaid = 0;
     currentJobWorks.forEach(jw => {
-      var cv = parseFloat(jw.contractValue || 0);
+      var cv = jwTotal(jw);
       var pd = 0;
       (jw.payments || []).forEach(p => pd += parseFloat(p.amount || 0));
       totalContract += cv;
@@ -3119,7 +3236,7 @@ function renderProjects() {
     }
     container.innerHTML = currentJobWorks.map(function(jw, idx) {
       const paid = (jw.payments || []).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
-      const bal = parseFloat(jw.contractValue || 0) - paid;
+      const bal = jwTotal(jw) - paid;
       const overBudget = bal < 0;
       const paymentRows = (jw.payments||[]).map(function(p,pi){ return { p: p, pi: pi }; })
         .sort(function(x,y){ return (x.p.date||'').localeCompare(y.p.date||''); })
@@ -3137,7 +3254,7 @@ function renderProjects() {
           '</div>' : '') +
           '</div>';
       }).join('');
-      const contractVal = parseFloat(jw.contractValue||0);
+      const contractVal = jwTotal(jw);
       const pct = contractVal > 0 ? Math.round((paid/contractVal)*100) : 0;
       const isSettled = bal === 0 && paid > 0;
       const balColor = isSettled ? 'var(--success)' : (bal > 0 ? 'var(--warning)' : 'var(--danger)');
@@ -3162,13 +3279,14 @@ function renderProjects() {
         '<div class="jobwork-vendor"><i class="fas fa-store"></i> ' + (jw.vendorName||'-') + '</div>' +
         '</div><div style="display:flex;gap:6px;flex-wrap:wrap;">' +
         vendorActions +
+        (canAddAdditions() ? '<button class="icon-btn" style="background:rgba(255,152,0,0.15);color:var(--warning);" onclick="openAddAdditionFor(' + idx + ')" title="Add bill / additional work"><i class="fas fa-file-invoice"></i></button>' : '') +
         requestBtn +
         ((!isSettled || isAdmin) ? '<button class="icon-btn" style="background:rgba(76,175,80,0.15);color:var(--success);" onclick="openAddPayment(' + idx + ')" title="' + (isSettled ? 'Add a missing payment' : 'Log Payout') + '"><i class="fas fa-plus"></i></button>' : '') +
         (isAdmin ? '<button class="icon-btn edit" onclick="editJobWork(' + idx + ')" title="Edit"><i class="fas fa-edit"></i></button>' : '') +
         (isAdmin ? '<button class="icon-btn delete" onclick="deleteJobWork(' + idx + ')" title="Delete"><i class="fas fa-trash"></i></button>' : '') +
         '</div></div>' +
         '<div class="jobwork-amounts">' +
-        '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Contract</div><div class="jobwork-amount-val" style="color:var(--primary);">₹' + contractVal.toLocaleString('en-IN') + '</div></div>' +
+        '<div class="jobwork-amount-item" onclick="openContractDetails(' + idx + ')" title="Tap for contract details" style="cursor:pointer;border:1px dashed rgba(200,169,110,0.35);"><div class="jobwork-amount-label">Contract ⓘ</div><div class="jobwork-amount-val" style="color:var(--primary);">₹' + contractVal.toLocaleString('en-IN') + '</div>' + (jwAdditionsTotal(jw) > 0 ? '<div style="font-size:10px;color:var(--warning);margin-top:2px;">incl. +₹' + jwAdditionsTotal(jw).toLocaleString('en-IN') + ' extra</div>' : '') + '</div>' +
         '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Paid (' + pct + '%)</div><div class="jobwork-amount-val" style="color:var(--success);">₹' + paid.toLocaleString('en-IN') + '</div></div>' +
         '<div class="jobwork-amount-item"><div class="jobwork-amount-label">Balance</div><div class="jobwork-amount-val" style="color:' + balColor + ';">₹' + Math.abs(bal).toLocaleString('en-IN') + '</div></div>' +
         '</div>' +
@@ -3205,7 +3323,7 @@ function renderProjects() {
   function editJobWork(idx) {
     const jw = currentJobWorks[idx];
     if (!jw) return;
-    document.getElementById('jwModalTitle').textContent = 'Edit Job Work';
+    document.getElementById('jwModalTitle').textContent = 'Edit Job Work (base contract)';
     document.getElementById('jwWorkType').value = jw.workType || '';
     document.getElementById('jwContractValue').value = jw.contractValue || '';
     document.getElementById('jwNotes').value = jw.notes || '';
@@ -3241,7 +3359,10 @@ function renderProjects() {
     const category = document.getElementById('jwCategory').value || 'In Quote';
     const jw = { workType: workType, vendorName: vendorName, contractValue: contractValue, category: category, notes: notes, payments: [], paymentRequests: [], createdAt: new Date().toISOString() };
     if (window._editingJwIdx !== null && window._editingJwIdx !== undefined) {
-      jw.payments = currentJobWorks[window._editingJwIdx].payments || [];
+      const prev = currentJobWorks[window._editingJwIdx];
+      jw.payments = prev.payments || [];
+      jw.paymentRequests = prev.paymentRequests || [];
+      jw.additions = prev.additions || [];
       jw.createdAt = currentJobWorks[window._editingJwIdx].createdAt || jw.createdAt;
       currentJobWorks[window._editingJwIdx] = jw;
     } else {
@@ -3300,7 +3421,7 @@ function renderProjects() {
     const editIdx = window._editingPayIdx;
     const editing = editIdx !== null && editIdx !== undefined && (jw.payments || [])[editIdx];
     const currentPaid = (jw.payments||[]).reduce(function(s,p,i){ return s + (editing && i === editIdx ? 0 : parseFloat(p.amount||0)); }, 0);
-    const contractVal = parseFloat(jw.contractValue||0);
+    const contractVal = jwTotal(jw);
     const remaining = contractVal - currentPaid;
     if (amount > remaining) {
       const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
@@ -3368,7 +3489,7 @@ function renderProjects() {
     const picker = document.getElementById('payJobWork');
     picker.innerHTML = currentJobWorks.map(function(jw, i) {
       const paid = (jw.payments||[]).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
-      const remain = parseFloat(jw.contractValue||0) - paid;
+      const remain = jwTotal(jw) - paid;
       return '<option value="' + i + '">' + jw.workType + ' - ' + (jw.vendorName||'No vendor') + ' (Bal: ₹' + remain.toLocaleString('en-IN') + ')</option>';
     }).join('');
     picker.onchange = function(){ window._payingJwIdx = parseInt(this.value); };
@@ -3441,7 +3562,7 @@ function renderProjects() {
     _prJwIdx = idx;
     const paid = (jw.payments || []).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
     const pending = (jw.paymentRequests || []).filter(function(r){ return r.status === 'pending'; }).reduce(function(s,r){ return s + parseFloat(r.amount||0); }, 0);
-    const remaining = parseFloat(jw.contractValue||0) - paid - pending;
+    const remaining = jwTotal(jw) - paid - pending;
     document.getElementById('prJobWorkName').value = jw.workType || '';
     document.getElementById('prCategory').value = jw.category || 'In Quote';
     document.getElementById('prScope').value = (jw.category === 'Additional Work') ? 'Additional Work' : 'Within Scope';
@@ -3467,7 +3588,7 @@ function renderProjects() {
     var excludeAmount = (isEditing && editingReq && editingReq.status === 'pending') ? parseFloat(editingReq.amount||0) : 0;
     const paid = (jw.payments || []).reduce(function(s,p){ return s + parseFloat(p.amount||0); }, 0);
     const pending = (jw.paymentRequests || []).filter(function(r){ return r.status === 'pending'; }).reduce(function(s,r){ return s + parseFloat(r.amount||0); }, 0) - excludeAmount;
-    const remaining = parseFloat(jw.contractValue||0) - paid - pending;
+    const remaining = jwTotal(jw) - paid - pending;
     if (amount > remaining) {
       showToast('Amount exceeds available balance of Rs ' + remaining.toLocaleString('en-IN'), 'danger');
       return;
@@ -3872,6 +3993,44 @@ function renderProjects() {
   </div>
 </div>
 
+
+<!-- CONTRACT DETAILS MODAL -->
+<div class="modal-overlay" id="contractDetailsModal" onclick="if(event.target===this)closeContractDetails()">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header">
+      <h3><i class="fas fa-file-contract"></i> <span id="cdTitle">Contract details</span></h3>
+      <button class="modal-close" onclick="closeContractDetails()"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body" id="cdBody"></div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" onclick="closeContractDetails()"><i class="fas fa-times"></i> Close</button>
+      <button class="btn btn-primary" id="cdAddBtn" onclick="openAddition(null)"><i class="fas fa-plus"></i> Add bill / extra work</button>
+    </div>
+  </div>
+</div>
+
+<!-- ADD BILL / ADDITIONAL WORK MODAL -->
+<div class="modal-overlay" id="additionModal" style="z-index:2100">
+  <div class="modal" style="max-width:420px">
+    <div class="modal-header">
+      <h3><i class="fas fa-file-invoice"></i> <span id="addTitle">Add bill / additional work</span></h3>
+      <button class="modal-close" onclick="closeAddition()"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="mform-group"><label>Type</label>
+        <select id="addType"><option>Additional work</option><option>Bill</option><option>Material</option><option>Other</option></select></div>
+      <div class="mform-group"><label>What is it for? *</label><input type="text" id="addDesc" placeholder="e.g. Extra 200 sq ft tiling / Bill no. 1234"/></div>
+      <div class="mform-group"><label>Amount (Rs) *</label><input type="number" id="addAmount" placeholder="e.g. 25000"/></div>
+      <div class="mform-group"><label>Date</label><input type="date" id="addDate"/></div>
+      <div class="mform-group"><label>Bill / document link (optional)</label><input type="url" id="addLink" placeholder="https://drive.google.com/..."/></div>
+      <div style="font-size:11px;color:var(--subtext);">This amount is added to the job work's total contract value.</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" onclick="closeAddition()"><i class="fas fa-times"></i> Cancel</button>
+      <button class="btn btn-primary" onclick="saveAddition()"><i class="fas fa-save"></i> Add to contract</button>
+    </div>
+  </div>
+</div>
 
 <!-- MARK PAID MODAL -->
 <div class="modal-overlay" id="markPaidModal">
