@@ -980,6 +980,9 @@
         <!-- JOB WORKS SUB-SECTION -->
         <div id="expsec-jobworks">
           <div style="display:flex;justify-content:flex-end;margin-bottom:14px;">
+            <button class="btn" id="qawBtn" onclick="openQuickAW()" style="font-size:13px;padding:9px 18px;margin-right:8px;background:rgba(255,152,0,0.15);color:var(--warning);border:1px solid rgba(255,152,0,0.3);">
+              <i class="fas fa-bolt"></i> Additional Work
+            </button>
             <button class="btn btn-primary" onclick="openAddJobWork()" style="font-size:13px;padding:9px 18px;">
               <i class="fas fa-plus"></i> Add Job Work
             </button>
@@ -3126,7 +3129,7 @@ function renderProjects() {
         return '<div class="payment-log-item" style="padding:10px 12px;">' +
           '<div style="flex:1;min-width:0;"><span style="font-size:11px;color:var(--subtext);margin-right:8px;">' + formatPayDate(a.date) + '</span>' +
           '<span class="payment-mode-badge" style="background:rgba(255,152,0,0.15);color:var(--warning);">' + escHtml(a.type || 'Additional work') + '</span>' +
-          '<div style="margin-top:4px;font-size:13px;">' + escHtml(a.description || '') + '</div>' +
+          '<div style="margin-top:4px;font-size:13px;">' + escHtml(a.description || '') + (a.vendor ? ' <span style="color:var(--subtext);font-size:11px;">· ' + escHtml(a.vendor) + '</span>' : '') + '</div>' +
           (a.link ? '<a href="' + escHtml(a.link) + '" target="_blank" style="font-size:11px;color:var(--primary);">🔗 View bill / document</a>' : '') +
           '<div style="font-size:10px;color:var(--subtext);margin-top:2px;">Added by ' + escHtml(a.addedBy || '-') + '</div></div>' +
           '<div style="display:flex;align-items:center;gap:8px;"><strong style="color:var(--warning);">+' + inr(a.amount) + '</strong>' +
@@ -3230,6 +3233,7 @@ function renderProjects() {
     if (elAB) elAB.textContent = '\u20b9' + addBalance.toLocaleString('en-IN');
     const role = currentUserRole || window.currentUserRole || sessionStorage.getItem('crm_role') || '';
     const isAdmin = ['admin','superadmin'].includes(role);
+    const qb = document.getElementById('qawBtn'); if (qb) qb.style.display = canAddAdditions() ? '' : 'none';
     if (!currentJobWorks.length) {
       container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--subtext)"><i class="fas fa-hard-hat" style="font-size:40px;opacity:0.3;display:block;margin-bottom:12px"></i><p>No job works added yet</p></div>';
       return;
@@ -3333,10 +3337,10 @@ function renderProjects() {
     document.getElementById('jobWorkModal').classList.add('show');
   }
 
-  async function loadVendorsForJW(selected) {
+  async function loadVendorsForJW(selected, selectId) {
     try {
       const snap = await db.collection('vendors').get();
-      const sel = document.getElementById('jwVendorName');
+      const sel = document.getElementById(selectId || 'jwVendorName');
       sel.innerHTML = '<option value="">Select Vendor (optional)</option>';
       snap.forEach(function(doc) {
         const v = doc.data();
@@ -3349,9 +3353,81 @@ function renderProjects() {
     } catch(e) { console.error(e); }
   }
 
+  // ─── QUICK "ADDITIONAL WORK" ENTRY: vendor + details + quoted + paid in one window ───
+  let isSavingQAW = false;
+  function openQuickAW() {
+    if (!currentJobWorks) return;
+    loadVendorsForJW('', 'qawVendor');
+    const tgt = document.getElementById('qawTarget');
+    tgt.innerHTML = '<option value="">➕ New additional work (its own card)</option>' + currentJobWorks.map(function(jw, i) {
+      return '<option value="' + i + '">' + escHtml((jw.workType || 'Job work') + (jw.vendorName ? ' — ' + jw.vendorName : '')) + '</option>';
+    }).join('');
+    ['qawDetails','qawQuoted','qawPaid','qawNote'].forEach(function(id){ document.getElementById(id).value = ''; });
+    document.getElementById('qawMode').value = 'Cash';
+    document.getElementById('qawDate').value = new Date().toISOString().split('T')[0];
+    document.getElementById('qawModal').classList.add('show');
+  }
+  function closeQuickAW() { document.getElementById('qawModal').classList.remove('show'); }
+
+  async function saveQuickAW() {
+    if (isSavingQAW) return;
+    const vendor = document.getElementById('qawVendor').value;
+    const details = document.getElementById('qawDetails').value.trim();
+    const quoted = parseFloat(document.getElementById('qawQuoted').value);
+    const paid = parseFloat(document.getElementById('qawPaid').value) || 0;
+    const mode = document.getElementById('qawMode').value;
+    const date = document.getElementById('qawDate').value || new Date().toISOString().split('T')[0];
+    const note = document.getElementById('qawNote').value.trim();
+    const target = document.getElementById('qawTarget').value;
+    if (!vendor) { showToast('Select a vendor (or add a new one)', 'danger'); return; }
+    if (!details) { showToast('Enter the work details', 'danger'); return; }
+    if (!quoted || isNaN(quoted) || quoted <= 0) { showToast('Enter the quoted amount', 'danger'); return; }
+    if (paid < 0) { showToast('Paid amount cannot be negative', 'danger'); return; }
+    const now = new Date().toISOString();
+    const payment = paid > 0 ? { amount: paid, mode: mode, date: date, note: note || ('Additional work: ' + details), addedAt: now } : null;
+    let targetJw = null, newTotal = quoted, alreadyPaid = 0;
+    if (target !== '') {
+      targetJw = currentJobWorks[parseInt(target, 10)];
+      if (!targetJw) { showToast('Job work not found', 'danger'); return; }
+      newTotal = jwTotal(targetJw) + quoted;
+      alreadyPaid = (targetJw.payments || []).reduce(function(s, p){ return s + parseFloat(p.amount || 0); }, 0);
+    }
+    if (paid > newTotal - alreadyPaid) {
+      if (!isAdminUser()) { showToast('Amount paid cannot exceed the quoted amount', 'danger'); return; }
+      if (!confirm('Amount paid (₹' + paid.toLocaleString('en-IN') + ') is more than what is left to pay (₹' + (newTotal - alreadyPaid).toLocaleString('en-IN') + '). Save anyway?')) return;
+    }
+    // Same vendor + same details + same quote within the last 10 minutes = almost certainly a double entry
+    const dupe = currentJobWorks.some(function(jw) {
+      const recent = function(t){ return t && (Date.now() - new Date(t).getTime()) < 10 * 60 * 1000; };
+      return (jw.vendorName === vendor && (jw.workType || '').trim().toLowerCase() === details.toLowerCase() && parseFloat(jw.contractValue || 0) === quoted && recent(jw.createdAt)) ||
+             (jw.additions || []).some(function(a){ return a.vendor === vendor && (a.description || '').trim().toLowerCase() === details.toLowerCase() && parseFloat(a.amount || 0) === quoted && recent(a.addedAt); });
+    });
+    if (dupe && !confirm('An identical entry was just added. Add it again?')) return;
+
+    isSavingQAW = true;
+    document.getElementById('qawSaveBtn').disabled = true;
+    try {
+      if (targetJw) {
+        targetJw.additions = targetJw.additions || [];
+        targetJw.additions.push({ type: 'Additional work', description: details, vendor: vendor, amount: quoted, date: date, link: '', addedBy: currentUserName || '', addedAt: now });
+        if (payment) { targetJw.payments = targetJw.payments || []; targetJw.payments.push(payment); }
+      } else {
+        currentJobWorks.push({ workType: details, vendorName: vendor, contractValue: quoted, category: 'Additional Work', notes: note, payments: payment ? [payment] : [], paymentRequests: [], additions: [], createdAt: now });
+      }
+      await saveJobWorksToFirestore();
+      closeQuickAW();
+      renderJobWorks();
+      showToast('✅ Additional work added' + (payment ? ' with payment of ₹' + paid.toLocaleString('en-IN') : '') + (targetJw ? ' under "' + (targetJw.workType || 'job work') + '"' : ''));
+    } finally {
+      isSavingQAW = false;
+      document.getElementById('qawSaveBtn').disabled = false;
+    }
+  }
+
   // ─── ADD A NEW VENDOR FROM THE JOB WORK FORM (no duplicate phone numbers) ───
   let isSavingVendorNV = false;
-  function openNewVendor() {
+  function openNewVendor(target) {
+    window._nvTarget = (typeof target === 'string' && target) ? target : 'jwVendorName';
     ['nvName','nvPhone','nvUpi'].forEach(function(id){ document.getElementById(id).value = ''; });
     document.getElementById('nvWorkType').value = '';
     document.getElementById('newVendorModal').classList.add('show');
@@ -3372,7 +3448,7 @@ function renderProjects() {
       const sameBy = await db.collection('vendors').where('phone', '==', phone).limit(1).get();
       if (!sameBy.empty) {
         const existing = sameBy.docs[0].data();
-        await loadVendorsForJW(existing.name);
+        await loadVendorsForJW(existing.name, window._nvTarget);
         closeNewVendor();
         showToast('⚠️ This phone already belongs to "' + existing.name + '" — selected that vendor instead', 'danger');
         return;
@@ -3390,7 +3466,7 @@ function renderProjects() {
       });
       window._vendorPhoneMap = window._vendorPhoneMap || {};
       window._vendorPhoneMap[name] = phone;
-      await loadVendorsForJW(name);
+      await loadVendorsForJW(name, window._nvTarget);
       closeNewVendor();
       showToast('✅ Vendor "' + name + '" added and selected');
     } catch (e) {
@@ -4046,6 +4122,35 @@ function renderProjects() {
   </div>
 </div>
 
+
+<!-- QUICK ADDITIONAL WORK MODAL -->
+<div class="modal-overlay" id="qawModal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-header">
+      <h3><i class="fas fa-bolt"></i> Add Additional Work</h3>
+      <button class="modal-close" onclick="closeQuickAW()"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body">
+      <div class="mform-group"><label>Vendor *</label>
+        <select id="qawVendor"></select>
+        <button type="button" onclick="openNewVendor('qawVendor')" style="margin-top:6px;background:none;border:1px dashed var(--border);color:var(--primary);padding:6px 12px;border-radius:8px;cursor:pointer;font-size:12px;width:100%;">+ New vendor</button></div>
+      <div class="mform-group"><label>Show under</label>
+        <select id="qawTarget"></select>
+        <div style="font-size:11px;color:var(--subtext);margin-top:4px;">Pick an existing job work to add this to its contract and payments, or keep "New additional work" to create its own card.</div></div>
+      <div class="mform-group"><label>Work details *</label><input type="text" id="qawDetails" placeholder="e.g. Extra tiling in balcony"/></div>
+      <div class="mform-group"><label>Amount quoted (Rs) *</label><input type="number" id="qawQuoted" placeholder="e.g. 25000"/></div>
+      <div class="mform-group"><label>Amount paid (Rs)</label><input type="number" id="qawPaid" placeholder="0 if not paid yet"/></div>
+      <div class="mform-group"><label>Payment mode</label>
+        <select id="qawMode"><option value="Cash">Cash</option><option value="UPI">UPI</option><option value="Transfer">Bank Transfer</option></select></div>
+      <div class="mform-group"><label>Date</label><input type="date" id="qawDate"/></div>
+      <div class="mform-group"><label>Note (optional)</label><input type="text" id="qawNote" placeholder="e.g. Advance paid in cash"/></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-danger" onclick="closeQuickAW()"><i class="fas fa-times"></i> Cancel</button>
+      <button class="btn btn-primary" id="qawSaveBtn" onclick="saveQuickAW()"><i class="fas fa-save"></i> Save</button>
+    </div>
+  </div>
+</div>
 
 <!-- NEW VENDOR MODAL -->
 <div class="modal-overlay" id="newVendorModal" style="z-index:2100">
