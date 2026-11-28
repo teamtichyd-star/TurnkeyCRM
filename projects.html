@@ -1087,6 +1087,12 @@
 
       <div class="portal-section" id="psec-payments">
 
+        <!-- Client payments cleared flag -->
+        <div id="pay-cleared-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-radius:12px;padding:12px 16px;margin-bottom:16px;background:rgba(255,255,255,0.03);border:1px solid var(--border)">
+          <div id="pay-cleared-text" style="font-size:13px;color:var(--subtext)"></div>
+          <button id="pay-cleared-btn" class="payment-admin-only" onclick="togglePaymentsCleared()" style="padding:8px 14px;border-radius:8px;border:1px solid rgba(76,175,80,0.35);background:rgba(76,175,80,0.12);color:var(--success);cursor:pointer;font-size:12px;font-weight:600"></button>
+        </div>
+
         <!-- Read-only notice for non-admins -->
         <div id="pay-readonly-notice" style="display:none; align-items:center; gap:10px; background:rgba(33,150,243,0.08); border:1px solid rgba(33,150,243,0.2); border-radius:10px; padding:12px 16px; margin-bottom:16px">
           <i class="fas fa-lock" style="color:var(--info); font-size:16px"></i>
@@ -3082,7 +3088,65 @@ function renderProjects() {
     }
 
     updatePaymentSummary(p);
+    updateClearedBar(p);
   }
+
+  function updateClearedBar(p) {
+    const pay = p.payment || {};
+    const text = document.getElementById('pay-cleared-text');
+    const btn = document.getElementById('pay-cleared-btn');
+    if (!text || !btn) return;
+    if (pay.cleared) {
+      text.innerHTML = '✅ <strong style="color:var(--success)">Client payments cleared</strong>' + (pay.clearedAt ? ' on ' + formatPayDate(pay.clearedAt.slice(0, 10)) : '') + (pay.clearedBy ? ' by ' + escHtml(pay.clearedBy) : '') + ' — hidden from the dashboard balance list.';
+      btn.innerHTML = '<i class="fas fa-undo"></i> Reopen payments';
+    } else {
+      text.textContent = 'Client payments are still being collected for this project.';
+      btn.innerHTML = '<i class="fas fa-check-double"></i> Mark all payments cleared';
+    }
+  }
+
+  async function togglePaymentsCleared() {
+    const p = projects.find(pr => pr.id === viewingId);
+    if (!p) return;
+    const isAdmin = (currentUserRole === 'admin' || currentUserRole === 'superadmin');
+    if (!isAdmin) { showToast('Only admin can change this', 'danger'); return; }
+    const clearing = !(p.payment && p.payment.cleared);
+    if (!confirm(clearing ? 'Mark ALL client payments for "' + p.name + '" as cleared? It will disappear from the dashboard balance list (receipts stay as they are).' : 'Reopen payments for "' + p.name + '"? It will show in the dashboard balance list again.')) return;
+    try {
+      p.payment = p.payment || {};
+      if (clearing) { p.payment.cleared = true; p.payment.clearedAt = new Date().toISOString(); p.payment.clearedBy = currentUserName || ''; }
+      else { delete p.payment.cleared; delete p.payment.clearedAt; delete p.payment.clearedBy; }
+      await projRef.doc(viewingId).update({ payment: p.payment });
+      updateClearedBar(p);
+      showToast(clearing ? '✅ Payments marked as cleared' : 'Payments reopened');
+    } catch (e) { showToast('Error saving: ' + e.message, 'danger'); }
+  }
+
+  // Called from the dashboard: open this project straight on its Payments tab, with a blank receipt row ready
+  function openProjectPayments(pid, tries) {
+    tries = tries || 0;
+    const p = projects.find(pr => pr.id === pid);
+    if (!p) {
+      if (tries < 60) { setTimeout(function(){ openProjectPayments(pid, tries + 1); }, 300); return; }
+      showToast('Project not found (or not assigned to you)', 'danger');
+      return;
+    }
+    openPortal(pid);
+    switchPortalTab('payments');
+    setTimeout(function() {
+      const isAdmin = (currentUserRole === 'admin' || currentUserRole === 'superadmin');
+      const tbody = document.getElementById('receipts-tbody');
+      if (isAdmin && tbody) {
+        const last = tbody.rows[tbody.rows.length - 1];
+        const lastEmpty = last && !(parseFloat(last.cells[2].querySelector('input').value) > 0);
+        if (!lastEmpty) addReceiptRow(null, true);
+        const row = tbody.rows[tbody.rows.length - 1];
+        const amt = row && row.cells[2].querySelector('input');
+        if (amt) { row.scrollIntoView({ behavior: 'smooth', block: 'center' }); amt.focus(); }
+      } else if (tbody) { tbody.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }, 400);
+  }
+  window.openProjectPayments = openProjectPayments;
 
   function updatePaymentSummary(p) {
     const pay      = p.payment || {};

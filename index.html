@@ -1668,7 +1668,7 @@ async function listenNotifications(userEmail) {
       if (showBal) {
         let totalDue = 0;
         projects.forEach(p => {
-          if (p.payment && p.payment.totalValue) {
+          if (p.payment && p.payment.totalValue && !p.payment.cleared) {
             const recv = (p.payment.receipts || [])
               .reduce((s,r) => s + (parseFloat(r.amount)||0), 0);
             totalDue += Math.max(0, p.payment.totalValue - recv);
@@ -1935,6 +1935,23 @@ async function listenNotifications(userEmail) {
   });
 
   // ── BALANCE DUE MODAL ──
+  function toggleBmCleared() { window._bmShowCleared = !window._bmShowCleared; openBalanceModal(); }
+
+  // Click a project in the Payment Summary: open it on its Payments tab, ready to add a receipt
+  function goToProjectPayments(pid) {
+    document.getElementById('balanceModal').classList.remove('show');
+    showPage('projects');
+    const t0 = Date.now();
+    (function tryOpen() {
+      try {
+        const f = document.querySelector('#page-projects iframe');
+        const w = f && f.contentWindow;
+        if (w && typeof w.openProjectPayments === 'function') { w.openProjectPayments(pid); return; }
+      } catch (e) {}
+      if (Date.now() - t0 < 20000) setTimeout(tryOpen, 300);
+    })();
+  }
+
   async function openBalanceModal() {
     document.getElementById('balanceModal').classList.add('show');
     const tbody = document.getElementById('balance-tbody');
@@ -1945,13 +1962,17 @@ async function listenNotifications(userEmail) {
     try {
       const snap = await db.collection('projects').get();
       const rows = [];
+      let hiddenCleared = 0;
       snap.forEach(doc => {
         const p = { id: doc.id, ...doc.data() };
         if (p.payment && p.payment.totalValue) {
+          if (p.payment.cleared && !window._bmShowCleared) { hiddenCleared++; return; }
           const received = (p.payment.receipts || [])
             .reduce((s,r) => s + (parseFloat(r.amount)||0), 0);
           const due = Math.max(0, p.payment.totalValue - received);
           rows.push({
+            id:       p.id,
+            cleared:  !!p.payment.cleared,
             name:     p.name || '-',
             client:   p.client || '-',
             total:    p.payment.totalValue,
@@ -1961,6 +1982,8 @@ async function listenNotifications(userEmail) {
         }
       });
 
+      const bmBtn0 = document.getElementById('bm-toggle-cleared');
+      if (bmBtn0) bmBtn0.textContent = window._bmShowCleared ? 'Hide cleared projects' : ('Show cleared projects' + (hiddenCleared ? ' (' + hiddenCleared + ' hidden)' : ''));
       if (rows.length === 0) {
         tbody.innerHTML = '';
         empty.style.display = 'block';
@@ -1978,11 +2001,13 @@ async function listenNotifications(userEmail) {
 
       const fmt = n => '₹' + n.toLocaleString('en-IN', {maximumFractionDigits:0});
 
+      const bmBtn = document.getElementById('bm-toggle-cleared');
+      if (bmBtn) bmBtn.textContent = window._bmShowCleared ? 'Hide cleared projects' : ('Show cleared projects' + (hiddenCleared ? ' (' + hiddenCleared + ' hidden)' : ''));
       tbody.innerHTML = rows.map((r,i) => `
-        <tr style="border-top:1px solid rgba(255,255,255,0.04)">
+        <tr style="border-top:1px solid rgba(255,255,255,0.04); cursor:pointer" title="Open this project's Payments" onclick="goToProjectPayments('${r.id}')" onmouseover="this.style.background='rgba(200,169,110,0.07)'" onmouseout="this.style.background='transparent'">
           <td style="padding:13px 16px; font-size:13px; color:var(--subtext)">${i+1}</td>
           <td style="padding:13px 16px">
-            <div style="font-size:14px; font-weight:600; color:var(--text)">${r.name}</div>
+            <div style="font-size:14px; font-weight:600; color:var(--text)">${r.name} <i class="fas fa-chevron-right" style="font-size:10px;color:var(--primary);margin-left:4px"></i>${r.cleared ? ' <span style="font-size:10px;color:var(--success);border:1px solid rgba(76,175,80,0.4);border-radius:8px;padding:1px 6px;margin-left:4px">CLEARED</span>' : ''}</div>
           </td>
           <td style="padding:13px 16px; font-size:13px; color:var(--subtext)">${r.client}</td>
           <td style="padding:13px 16px; text-align:right; font-size:14px; font-weight:600; color:var(--primary)">${fmt(r.total)}</td>
@@ -2085,80 +2110,18 @@ async function listenNotifications(userEmail) {
 
       <div id="bm-empty" style="display:none; text-align:center; padding:40px; color:var(--subtext)">
         <i class="fas fa-file-invoice" style="font-size:36px; opacity:0.2; display:block; margin-bottom:10px"></i>
-        <p>No payment data found. Add project values in the Payments tab.</p>
+        <p>No outstanding payments. Add project values in the Payments tab, or use "Show cleared projects".</p>
       </div>
 
     </div>
     <div class="modal-footer">
+      <button class="btn" id="bm-toggle-cleared" onclick="toggleBmCleared()" style="margin-right:auto;background:rgba(255,255,255,0.06);color:var(--subtext);border:1px solid var(--border);font-size:12px">Show cleared projects</button>
       <button class="btn btn-primary" onclick="document.getElementById('balanceModal').classList.remove('show')">
         <i class="fas fa-check"></i> Close
       </button>
     </div>
   </div>
 </div>
-
-
-<!-- ══════════════════════════════════ -->
-<!--      BALANCE DUE MODAL           -->
-<!-- ══════════════════════════════════ -->
-<div class="modal-overlay" id="balanceModal">
-  <div class="modal" style="max-width:720px">
-    <div class="modal-header">
-      <h3><i class="fas fa-file-invoice-dollar" style="margin-right:8px"></i> Project Payment Summary</h3>
-      <button class="modal-close" onclick="document.getElementById('balanceModal').classList.remove('show')">
-        <i class="fas fa-times"></i>
-      </button>
-    </div>
-    <div class="modal-body" style="padding:0">
-
-      <!-- Summary totals -->
-      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:1px; background:rgba(255,255,255,0.05)">
-        <div style="background:linear-gradient(145deg,var(--card2),var(--card)); padding:16px 20px; text-align:center">
-          <div style="font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px">Grand Total</div>
-          <div style="font-size:20px; font-weight:700; color:var(--primary)" id="bm-grand">₹0</div>
-        </div>
-        <div style="background:linear-gradient(145deg,var(--card2),var(--card)); padding:16px 20px; text-align:center">
-          <div style="font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px">Total Received</div>
-          <div style="font-size:20px; font-weight:700; color:var(--success)" id="bm-received">₹0</div>
-        </div>
-        <div style="background:linear-gradient(145deg,var(--card2),var(--card)); padding:16px 20px; text-align:center">
-          <div style="font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:1px; margin-bottom:6px">Total Balance Due</div>
-          <div style="font-size:20px; font-weight:700; color:var(--danger)" id="bm-due">₹0</div>
-        </div>
-      </div>
-
-      <!-- Projects table -->
-      <div style="overflow-x:auto">
-        <table style="width:100%; border-collapse:collapse">
-          <thead>
-            <tr style="background:rgba(255,255,255,0.03)">
-              <th style="padding:12px 16px; text-align:left; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">#</th>
-              <th style="padding:12px 16px; text-align:left; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">Project</th>
-              <th style="padding:12px 16px; text-align:left; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">Client</th>
-              <th style="padding:12px 16px; text-align:right; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">Grand Total</th>
-              <th style="padding:12px 16px; text-align:right; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">Received</th>
-              <th style="padding:12px 16px; text-align:right; font-size:11px; color:var(--subtext); text-transform:uppercase; letter-spacing:0.8px">Balance Due</th>
-            </tr>
-          </thead>
-          <tbody id="balance-tbody"></tbody>
-          <tfoot id="balance-tfoot"></tfoot>
-        </table>
-      </div>
-
-      <div id="bm-empty" style="display:none; text-align:center; padding:40px; color:var(--subtext)">
-        <i class="fas fa-file-invoice" style="font-size:36px; opacity:0.2; display:block; margin-bottom:10px"></i>
-        <p>No payment data found. Add project values in the Payments tab.</p>
-      </div>
-
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-primary" onclick="document.getElementById('balanceModal').classList.remove('show')">
-        <i class="fas fa-check"></i> Close
-      </button>
-    </div>
-  </div>
-</div>
-
 
 
 <script>

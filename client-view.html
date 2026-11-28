@@ -693,7 +693,7 @@
     const total = pay.totalValue || 0;
     const receipts = pay.receipts || [];
     const received = receipts.reduce((acc, r) => acc + (parseFloat(r.amount) || 0), 0);
-    const due = total - received;
+    const due = pay.cleared ? 0 : total - received;
 
     container.innerHTML = `
       <div class="client-pay-stats">
