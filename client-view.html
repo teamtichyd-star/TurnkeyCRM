@@ -550,6 +550,16 @@
     `).join('');
   }
 
+  // One point per line -> bullet list (also strips leading "-", "•", "*", "1." the user may have typed)
+  function bulletList(text) {
+    const esc = function(v){ return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+    const lines = String(text == null ? '' : text).split(/\r?\n/)
+      .map(function(l){ return l.trim().replace(/^([-•*·–]|\d+[.)])\s+/, ''); })
+      .filter(Boolean);
+    if (!lines.length) return '';
+    return '<ul style="margin:6px 0 0 20px;padding:0;list-style:disc;">' + lines.map(function(l){ return '<li style="margin:3px 0;line-height:1.5;">' + esc(l) + '</li>'; }).join('') + '</ul>';
+  }
+
   function loadClientUpdates(p) {
     const list    = document.getElementById('clientUpdatesList');
     const updates = (p.updates || []).sort((a,b) =>
@@ -571,11 +581,11 @@
           ${u.supervisor ? ` · 👷 ${u.supervisor}` : ''}
         </div>
         <div class="update-work">
-          <strong>✅ Work Done:</strong><br>${u.work}
+          <strong>✅ Work Done:</strong>${bulletList(u.work)}
         </div>
         ${u.nextPlan ? `
         <div style="font-size:13px; color:var(--subtext); margin-bottom:8px">
-          <strong>📋 Tomorrow:</strong> ${u.nextPlan}
+          <strong>📋 Tomorrow:</strong>${bulletList(u.nextPlan)}
         </div>` : ''}
         ${u.photosLink ? `
         <a href="${u.photosLink}" target="_blank" class="update-link">

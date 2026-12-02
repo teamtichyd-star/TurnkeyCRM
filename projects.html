@@ -1337,12 +1337,13 @@
         <div class="form-group full">
           <label>Work Done Today <span style="color:var(--danger)">*</span></label>
           <textarea id="updateWork"
-            placeholder="Describe work completed today..."></textarea>
+            placeholder="One point per line, e.g.&#10;Gypsum ceiling&#10;Plumbing&#10;Painting"></textarea>
+          <div style="font-size:11px;color:var(--subtext);margin-top:4px">Press Enter for each new point — they show as bullet points.</div>
         </div>
         <div class="form-group full">
           <label>Next Day Plan</label>
           <textarea id="updateNextPlan"
-            placeholder="What is planned for tomorrow..."
+            placeholder="One point per line, e.g.&#10;Wood work&#10;Site cleaning"
             style="min-height:60px"></textarea>
         </div>
         <div class="form-group full">
@@ -2125,6 +2126,16 @@ function renderProjects() {
   }
 
   // ─── DAILY UPDATES ───
+  // One point per line -> bullet list (also strips leading "-", "•", "*", "1." the user may have typed)
+  function bulletList(text) {
+    const esc = function(v){ return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
+    const lines = String(text == null ? '' : text).split(/\r?\n/)
+      .map(function(l){ return l.trim().replace(/^([-•*·–]|\d+[.)])\s+/, ''); })
+      .filter(Boolean);
+    if (!lines.length) return '';
+    return '<ul style="margin:6px 0 0 20px;padding:0;list-style:disc;">' + lines.map(function(l){ return '<li style="margin:3px 0;line-height:1.5;">' + esc(l) + '</li>'; }).join('') + '</ul>';
+  }
+
   function loadUpdates(p) {
     const list    = document.getElementById('updatesList');
     const updates = (p.updates || []).sort((a,b) =>
@@ -2152,11 +2163,11 @@ function renderProjects() {
           </button>
         </div>
         <div class="update-work">
-          <strong>✅ Work Done:</strong><br>${u.work}
+          <strong>✅ Work Done:</strong>${bulletList(u.work)}
         </div>
         ${u.nextPlan ? `
         <div class="update-next">
-          <strong>📋 Next Day Plan:</strong> ${u.nextPlan}
+          <strong>📋 Next Day Plan:</strong>${bulletList(u.nextPlan)}
         </div>` : ''}
         ${u.photosLink ? `
         <a href="${u.photosLink}" target="_blank" class="update-link">
